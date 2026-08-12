@@ -95,6 +95,7 @@ class MyApp extends ConsumerStatefulWidget {
 class _MyAppState extends ConsumerState<MyApp>
     with WidgetsBindingObserver, WindowListener {
   static const Locale _englishFallbackLocale = Locale('en');
+  bool _isClosing = false;
 
   @override
   void initState() {
@@ -111,11 +112,61 @@ class _MyAppState extends ConsumerState<MyApp>
 
   @override
   Future<void> onWindowClose() async {
-    await Server().stop();
-    await webViewEnvironment?.dispose();
-    webViewEnvironment = null;
-    await DBHelper.close();
-    await windowManager.destroy();
+    if (_isClosing) {
+      return;
+    }
+    _isClosing = true;
+
+    final closeStopwatch = Stopwatch()..start();
+
+    try {
+      // Hide the window immediately so cleanup does not make the close button
+      // feel unresponsive.
+      await _runCloseStep('Hide window', windowManager.hide);
+      await _runCloseStep('Server', Server().stop);
+
+      final environment = webViewEnvironment;
+      webViewEnvironment = null;
+      if (environment != null) {
+        await _runCloseStep('WebView environment', environment.dispose);
+      }
+
+      await _runCloseStep('Database', DBHelper.close);
+    } finally {
+      AnxLog.info(
+        'Close: Cleanup completed in ${closeStopwatch.elapsedMilliseconds}ms',
+      );
+
+      // Destroying the Flutter engine synchronously can briefly show the
+      // Windows busy cursor, especially in debug builds. All resources that
+      // need an orderly shutdown have been closed above, so the process can
+      // exit immediately without exposing engine teardown to the user.
+      if (AnxPlatform.isWindows) {
+        exit(0);
+      }
+
+      await windowManager.destroy();
+    }
+  }
+
+  Future<void> _runCloseStep(
+    String name,
+    Future<void> Function() action,
+  ) async {
+    final stopwatch = Stopwatch()..start();
+
+    try {
+      await action();
+      AnxLog.info(
+        'Close: $name completed in ${stopwatch.elapsedMilliseconds}ms',
+      );
+    } catch (error, stackTrace) {
+      AnxLog.warning(
+        'Close: $name failed after ${stopwatch.elapsedMilliseconds}ms',
+        error,
+        stackTrace,
+      );
+    }
   }
 
   @override
@@ -152,11 +203,17 @@ class _MyAppState extends ConsumerState<MyApp>
         width: windowSize.width,
         height: windowSize.height,
         isMaximized: isMaximized);
-    AnxLog.info('onWindowClose: Offset: $windowOffset, Size: $windowSize');
+    AnxLog.info(
+      'Window info updated: Offset: $windowOffset, Size: $windowSize',
+    );
   }
 
   @override
   Future<void> didChangeAppLifecycleState(AppLifecycleState state) async {
+    if (_isClosing) {
+      return;
+    }
+
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
       if (Prefs().webdavStatus) {
