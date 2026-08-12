@@ -34,6 +34,14 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   ::MSG msg;
   while (::GetMessage(&msg, nullptr, 0, 0)) {
+    if (msg.message == WM_KEYDOWN && msg.wParam == VK_F11) {
+      // Bit 30 is set for key-repeat messages. Toggle only once per press and
+      // consume F11 so focused platform views cannot handle it a second time.
+      if ((msg.lParam & (1LL << 30)) == 0) {
+        window.ToggleFullScreen();
+      }
+      continue;
+    }
     ::TranslateMessage(&msg);
     ::DispatchMessage(&msg);
   }

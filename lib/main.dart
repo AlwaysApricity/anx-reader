@@ -22,6 +22,7 @@ import 'package:anx_reader/utils/window_position_validator.dart';
 import 'package:anx_reader/providers/sync.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:heroine/heroine.dart';
@@ -95,19 +96,43 @@ class MyApp extends ConsumerStatefulWidget {
 class _MyAppState extends ConsumerState<MyApp>
     with WidgetsBindingObserver, WindowListener {
   static const Locale _englishFallbackLocale = Locale('en');
+  static const MethodChannel _windowShortcutsChannel =
+      MethodChannel('com.anxcye.anx_reader/window_shortcuts');
   bool _isClosing = false;
+  bool _isTogglingFullScreen = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     windowManager.addListener(this);
+    if (AnxPlatform.isWindows) {
+      _windowShortcutsChannel.setMethodCallHandler(_handleWindowShortcut);
+    }
   }
 
   @override
   void dispose() {
+    if (AnxPlatform.isWindows) {
+      _windowShortcutsChannel.setMethodCallHandler(null);
+    }
+    windowManager.removeListener(this);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  Future<void> _handleWindowShortcut(MethodCall call) async {
+    if (call.method != 'toggleFullScreen' || _isTogglingFullScreen) {
+      return;
+    }
+
+    _isTogglingFullScreen = true;
+    try {
+      final isFullScreen = await windowManager.isFullScreen();
+      await windowManager.setFullScreen(!isFullScreen);
+    } finally {
+      _isTogglingFullScreen = false;
+    }
   }
 
   @override
@@ -191,6 +216,11 @@ class _MyAppState extends ConsumerState<MyApp>
 
   Future<void> _updateWindowInfo() async {
     if (!AnxPlatform.isWindows && !AnxPlatform.isMacOS) {
+      return;
+    }
+    // Fullscreen bounds are temporary and must not replace the window size
+    // and maximized state restored at the next launch.
+    if (AnxPlatform.isWindows && await windowManager.isFullScreen()) {
       return;
     }
     final windowOffset = await windowManager.getPosition();
